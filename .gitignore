@@ -1,0 +1,11 @@
+# Dados de trabalho: nunca versionar
+*.xlsx
+*.csv
+*.kmz
+*.exe
+*.zip
+*.pptx
+_token_embutido.py
+build/
+dist/
+*.spec
