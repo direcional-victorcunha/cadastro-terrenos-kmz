@@ -1,9 +1,9 @@
 {
-  "versao": "0.1.0",
-  "url": "https://github.com/direcional-victorcunha/cadastro-terrenos-kmz/releases/download/v0.1.0/Cadastro.Terrenos-0.1.0.zip",
-  "sha256": "ffdb5974d90c38e8af5303fb9f0b17cce3b4aba32b1998f414a846616c6a8d4e",
-  "notas": "Versão inicial com atualização automática assinada e acesso por token pessoal",
+  "versao": "0.1.1",
+  "url": "https://github.com/direcional-victorcunha/cadastro-terrenos-kmz/releases/download/v0.1.1/Cadastro.Terrenos-0.1.1.zip",
+  "sha256": "cdac066fe0ce9b42983f8aa737d8a57c08df499f41d0c81191e5bf2d98623d4e",
+  "notas": "Teste de atualização automática (0.1.0 -> 0.1.1)",
   "versao_minima": "",
   "motivo_minima": "",
-  "assinatura": "5f14067ee82f83b9268e7fe9a9cd8c6a6d45f13495ffcfb9b165e25018f66187a8cc1d550d65977ca1d3d523b9629e5a7f15535930f691fc79133507c228340d"
+  "assinatura": "9dd482bf2a5d15c77b6869549c6e9728850a9e8c78a02d8372bf491c754eeb9322424f6c976e7a944b97adef38044157b359c137afb9cf15064d948860615206"
 }
