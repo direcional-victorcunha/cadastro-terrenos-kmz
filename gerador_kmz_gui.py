@@ -68,7 +68,18 @@ def recurso(nome):
 
 
 def arq_config():
-    pasta = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "GeradorKMZ")
+    pasta = m.pasta_dados_usuario()
+    os.makedirs(pasta, exist_ok=True)
+    novo = os.path.join(pasta, "config.json")
+    if not os.path.isfile(novo):
+        legado = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "GeradorKMZ", "config.json")
+        if os.path.isfile(legado):
+            return legado
+    return novo
+
+
+def _salvar_arq_config():
+    pasta = m.pasta_dados_usuario()
     os.makedirs(pasta, exist_ok=True)
     return os.path.join(pasta, "config.json")
 
@@ -143,8 +154,9 @@ class App(TkinterDnD.Tk):
         self.dnd_bind("<<DropLeave>>", lambda e: self.hover_drop(False))
         cfg = {}
         try:
-            cfg = json.load(open(arq_config(), encoding="utf-8"))
-        except Exception:
+            with open(arq_config(), encoding="utf-8") as f_cfg:
+                cfg = json.load(f_cfg)
+        except (OSError, ValueError):
             pass
         self.tema = cfg.get("tema", "claro")
         self.xlsx = tk.StringVar(value=cfg.get("xlsx", ""))
@@ -180,9 +192,12 @@ class App(TkinterDnD.Tk):
 
     def salvar_cfg(self):
         try:
-            json.dump({"tema": self.tema, "xlsx": self.xlsx.get(), "pasta": self.pasta.get(), "fonte": self.fonte.get()},
-                      open(arq_config(), "w", encoding="utf-8"))
-        except Exception:
+            with open(_salvar_arq_config(), "w", encoding="utf-8") as f_cfg:
+                json.dump(
+                    {"tema": self.tema, "xlsx": self.xlsx.get(), "pasta": self.pasta.get(), "fonte": self.fonte.get()},
+                    f_cfg,
+                )
+        except OSError:
             pass
 
     def montar(self):
@@ -400,6 +415,7 @@ class App(TkinterDnD.Tk):
         if tok:
             v.Pilula(linha, "✓  Token salvo",
                      c("ok_s"), c("ok"), c("sup"), (FONTE, 8, "bold"), px=10, py=4).pack(side="left")
+            self.botao(linha, "Trocar", self.trocar_token, estilo="fantasma").pack(side="left", padx=(4, 0))
             self.botao(linha, "↻ Atualizar", self.atualizar_trava, estilo="fantasma").pack(side="right")
             v.Marca(linha, "Modo teste (250 itens)", self.teste, self.cor, c("sup"), comando=self.atualizar_trava,
                     fonte=(FONTE, 8)).pack(side="right", padx=(0, 10))
@@ -439,6 +455,14 @@ class App(TkinterDnD.Tk):
     def abrir_pagina_token(self):
         import webbrowser
         webbrowser.open(URL_PAGINA_TOKEN)
+
+    def trocar_token(self):
+        if not messagebox.askyesno("Trocar token", "Deseja remover o token salvo e informar outro?"):
+            return
+        m.remover_token()
+        self.trava = None
+        self.acesso_txt.set("")
+        self._portao()
 
     def salvar_token_ui(self):
         t = self.var_token.get().strip()

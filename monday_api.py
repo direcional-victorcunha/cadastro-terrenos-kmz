@@ -37,33 +37,138 @@ class ErroMonday(Exception):
     pass
 
 
-# --------------------------------------------------------------------- token
-def pastas_do_token(base=None):
+# --------------------------------------------------------------------- token (DPAPI)
+PASTA_DADOS = "CadastroTerrenos"
+_ENTROPIA_DPAPI = b"direcional-cadastro-terrenos-monday-v1"
+
+
+def _dpapi_cifrar(dados: bytes) -> bytes:
+    """Cifra bytes com a chave do usuário Windows logado nesta máquina (CryptProtectData)."""
+    if sys.platform != "win32":
+        return dados
+    import ctypes
+    from ctypes import wintypes
+
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    buf_in = ctypes.create_string_buffer(dados, len(dados))
+    buf_ent = ctypes.create_string_buffer(_ENTROPIA_DPAPI, len(_ENTROPIA_DPAPI))
+    blob_in = DATA_BLOB(len(dados), buf_in)
+    blob_ent = DATA_BLOB(len(_ENTROPIA_DPAPI), buf_ent)
+    blob_out = DATA_BLOB()
+    # CRYPTPROTECT_UI_FORBIDDEN = 0x1
+    ok = ctypes.windll.crypt32.CryptProtectData(
+        ctypes.byref(blob_in), "CadastroTerrenosMonday", ctypes.byref(blob_ent),
+        None, None, 0x1, ctypes.byref(blob_out),
+    )
+    if not ok:
+        raise OSError("Falha ao cifrar credencial via Windows DPAPI.")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+
+
+def _dpapi_decifrar(cifrado: bytes) -> bytes:
+    """Decifra bytes protegidos via Windows DPAPI (CryptUnprotectData)."""
+    if sys.platform != "win32":
+        return cifrado
+    import ctypes
+    from ctypes import wintypes
+
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    buf_in = ctypes.create_string_buffer(cifrado, len(cifrado))
+    buf_ent = ctypes.create_string_buffer(_ENTROPIA_DPAPI, len(_ENTROPIA_DPAPI))
+    blob_in = DATA_BLOB(len(cifrado), buf_in)
+    blob_ent = DATA_BLOB(len(_ENTROPIA_DPAPI), buf_ent)
+    blob_out = DATA_BLOB()
+    ok = ctypes.windll.crypt32.CryptUnprotectData(
+        ctypes.byref(blob_in), None, ctypes.byref(blob_ent),
+        None, None, 0x1, ctypes.byref(blob_out),
+    )
+    if not ok:
+        raise ValueError("Credencial DPAPI inválida ou pertencente a outro usuário/máquina.")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+
+
+def pasta_dados_usuario(appdata=None):
+    raiz = appdata or os.environ.get("APPDATA") or os.path.expanduser("~")
+    return os.path.join(raiz, PASTA_DADOS)
+
+
+def _arq_token_dpapi(appdata=None):
+    return os.path.join(pasta_dados_usuario(appdata), "token.dpapi")
+
+
+def pastas_do_token(base=None, appdata=None):
+    """Caminhos legados (.env) mantidos apenas para leitura/migração transparente."""
     base = base or os.path.dirname(os.path.abspath(sys.argv[0] if getattr(sys, "frozen", False) else __file__))
-    appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
-    return [os.path.join(base, ".env"), os.path.join(appdata, "KMZ Cadastro", ".env")]
+    raiz = appdata or os.environ.get("APPDATA") or os.path.expanduser("~")
+    return [os.path.join(base, ".env"), os.path.join(raiz, "KMZ Cadastro", ".env")]
 
 
-def carregar_token(base=None):
-    tok = os.environ.get("MONDAY_TOKEN")
-    if tok:
-        return tok.strip()
-    for caminho in pastas_do_token(base):
-        if os.path.isfile(caminho):
-            for linha in open(caminho, encoding="utf-8"):
-                m = re.match(r"\s*MONDAY_TOKEN\s*=\s*(.+?)\s*$", linha)
-                if m:
-                    return m.group(1).strip().strip("\"'")
+def _ler_env_legado(caminho):
+    if not os.path.isfile(caminho):
+        return None
+    with open(caminho, encoding="utf-8") as f:
+        for linha in f:
+            achado = re.match(r"\s*MONDAY_TOKEN\s*=\s*(.+?)\s*$", linha)
+            if achado:
+                return achado.group(1).strip().strip("\"'")
     return None
 
 
-def salvar_token(token):
-    """Guarda o token em %APPDATA%\\KMZ Cadastro\\.env (fora de qualquer repositório)."""
-    caminho = pastas_do_token()[1]
+def carregar_token(base=None, appdata=None):
+    tok = os.environ.get("MONDAY_TOKEN")
+    if tok:
+        return tok.strip()
+    arq_dpapi = _arq_token_dpapi(appdata)
+    if os.path.isfile(arq_dpapi):
+        try:
+            with open(arq_dpapi, "rb") as f:
+                texto = _dpapi_decifrar(f.read()).decode("utf-8").strip()
+            if texto:
+                return texto
+        except (OSError, ValueError):
+            pass
+    env_dev, env_legado = pastas_do_token(base, appdata)
+    tok_legado = _ler_env_legado(env_legado)
+    if tok_legado:
+        salvar_token(tok_legado, appdata=appdata)
+        return tok_legado
+    return _ler_env_legado(env_dev)
+
+
+def salvar_token(token, appdata=None):
+    """Guarda o token cifrado via DPAPI em %APPDATA%\\CadastroTerrenos\\token.dpapi e apaga .env legado."""
+    caminho = _arq_token_dpapi(appdata)
     os.makedirs(os.path.dirname(caminho), exist_ok=True)
-    with open(caminho, "w", encoding="utf-8") as f:
-        f.write(f"MONDAY_TOKEN={token.strip()}\n")
+    cifrado = _dpapi_cifrar(token.strip().encode("utf-8"))
+    with open(caminho, "wb") as f:
+        f.write(cifrado)
+    _, env_legado = pastas_do_token(appdata=appdata)
+    if os.path.isfile(env_legado):
+        try:
+            os.remove(env_legado)
+        except OSError:
+            pass
     return caminho
+
+
+def remover_token(appdata=None):
+    """Apaga o token salvo neste perfil do Windows (DPAPI e eventual .env legado em %APPDATA%)."""
+    for arq in (_arq_token_dpapi(appdata), pastas_do_token(appdata=appdata)[1]):
+        if os.path.isfile(arq):
+            try:
+                os.remove(arq)
+            except OSError:
+                pass
 
 
 # -------------------------------------------------------------------- acesso

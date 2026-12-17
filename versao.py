@@ -1,3 +1,3 @@
 """Versão publicada do Cadastro Terrenos."""
 
-VERSAO = "0.1.2"
+VERSAO = "0.1.3"

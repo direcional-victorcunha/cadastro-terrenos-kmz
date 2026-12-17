@@ -15,10 +15,12 @@ import math
 import os
 import re
 import statistics
+import struct
 import sys
 import unicodedata
 import warnings
 import zipfile
+import zlib
 from xml.sax.saxutils import escape
 
 import openpyxl
@@ -60,13 +62,40 @@ CORES = {
     "IMPASSE / TRAVADO": "ff0088ff",
 }
 COR_PADRAO = "ffffffff"  # status novo ainda sem cor definida
-ICONE = "http://maps.google.com/mapfiles/kml/shapes/donut.png"
+ICONE = "files/donut.png"
+
+
+def _png_donut(tam=32):
+    """Gera um PNG RGBA 32x32 de anel branco suave (biblioteca padrão pura, 100% offline).
+
+    O Google Earth multiplica os pixels brancos pela <color> do <IconStyle> de cada status.
+    """
+    cx = cy = (tam - 1) / 2.0
+    r_int, r_ext = tam * 0.18, tam * 0.40
+    linhas_raw = bytearray()
+    for y in range(tam):
+        linhas_raw.append(0)  # filtro PNG None
+        for x in range(tam):
+            d = math.hypot(x - cx, y - cy)
+            # Suavização de 1.2 px nas bordas interna e externa
+            a_ext = max(0.0, min(1.0, (r_ext + 0.6 - d) / 1.2))
+            a_int = max(0.0, min(1.0, (d - (r_int - 0.6)) / 1.2))
+            alfa = int(round(255 * a_ext * a_int))
+            linhas_raw.extend((255, 255, 255, alfa))
+
+    def bloco(tag, dados):
+        crc = zlib.crc32(tag + dados) & 0xFFFFFFFF
+        return struct.pack(">I", len(dados)) + tag + dados + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", tam, tam, 8, 6, 0, 0, 0)
+    idat = zlib.compress(bytes(linhas_raw), 9)
+    return b"\x89PNG\r\n\x1a\n" + bloco(b"IHDR", ihdr) + bloco(b"IDAT", idat) + bloco(b"IEND", b"")
 
 
 def achar_planilha():
     arqs = [f for f in glob.glob(os.path.join(PASTA, "*.xlsx")) if not os.path.basename(f).startswith("~$")]
     if not arqs:
-        sys.exit("Nenhum .xlsx na pasta.")
+        raise ValueError("Nenhum arquivo .xlsx encontrado na pasta.")
     return max(arqs, key=os.path.getmtime)
 
 
@@ -122,15 +151,23 @@ def _linhas_csv(caminho):
     return csv.reader(texto.splitlines(), delimiter=sep)
 
 
+def _linhas_xlsx(planilha):
+    wb = openpyxl.load_workbook(planilha, read_only=True, data_only=True)
+    try:
+        nomes = {_norm(n): n for n in wb.sheetnames}
+        ws = wb[nomes["cadastro"]] if "cadastro" in nomes else wb[wb.sheetnames[0]]
+        for linha in ws.iter_rows(values_only=True):
+            yield linha
+    finally:
+        wb.close()
+
+
 def ler(planilha):
     """Aceita Excel (aba 'Cadastro') ou CSV. Acha a linha de títulos pelo 'Nome do Terreno'."""
     if planilha.lower().endswith(".csv"):
         linhas = _linhas_csv(planilha)
     else:
-        wb = openpyxl.load_workbook(planilha, read_only=True, data_only=True)
-        nomes = {_norm(n): n for n in wb.sheetnames}
-        ws = wb[nomes["cadastro"]] if "cadastro" in nomes else wb[wb.sheetnames[0]]
-        linhas = ws.iter_rows(values_only=True)
+        linhas = _linhas_xlsx(planilha)
     cab = None
     for _ in range(10):
         try:
@@ -141,14 +178,18 @@ def ler(planilha):
             cab = [_norm(c) for c in r]
             break
     if cab is None:
-        sys.exit('Não encontrei a coluna "Nome do Terreno" nas primeiras linhas do arquivo.')
+        if hasattr(linhas, "close"):
+            linhas.close()
+        raise ValueError('Coluna "Nome do Terreno" não encontrada nas primeiras linhas do arquivo.')
     idx = {}
     for _, _, col, _ in CAMPOS:
         alvo = _norm(col)
         idx[col] = next((i for i, c in enumerate(cab) if c == alvo), None)
     faltam = [c for c in ("Nome do Terreno", "Status Direcional", "Latitude", "Longitude") if idx[c] is None]
     if faltam:
-        sys.exit("Colunas obrigatórias não encontradas: " + ", ".join(faltam))
+        if hasattr(linhas, "close"):
+            linhas.close()
+        raise ValueError("Colunas obrigatórias não encontradas: " + ", ".join(faltam))
     idx["Município"] = next((i for i, c in enumerate(cab) if c == "municipio"), None)
     return linhas, idx
 
@@ -337,6 +378,7 @@ def gerar(planilha, saida, log=print, leve=True, zoom=None):
     log("Gravando o KMZ...")
     with zipfile.ZipFile(saida, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("doc.kml", "\n".join(k).encode("utf-8"))
+        z.writestr(ICONE, _png_donut())
 
     log(f"Terrenos na planilha: {total}")
     log(f"No KMZ: {sum(len(v) for v in pastas.values())}")
@@ -351,11 +393,14 @@ def gerar(planilha, saida, log=print, leve=True, zoom=None):
 
 
 def main():
-    planilha = sys.argv[1] if len(sys.argv) > 1 else achar_planilha()
-    hoje = dt.date.today().strftime("%d.%m.%Y")
-    saida = sys.argv[2] if len(sys.argv) > 2 else os.path.join(PASTA, f"Cadastro Terrenos {hoje}_script.kmz")
-    gerar(planilha, saida)
-    print("Salvo em:", saida)
+    try:
+        planilha = sys.argv[1] if len(sys.argv) > 1 else achar_planilha()
+        hoje = dt.date.today().strftime("%d.%m.%Y")
+        saida = sys.argv[2] if len(sys.argv) > 2 else os.path.join(PASTA, f"Cadastro Terrenos {hoje}_script.kmz")
+        gerar(planilha, saida)
+        print("Salvo em:", saida)
+    except ValueError as e:
+        raise SystemExit(str(e))
 
 
 if __name__ == "__main__":

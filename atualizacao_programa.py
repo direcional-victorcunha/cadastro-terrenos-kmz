@@ -161,8 +161,19 @@ def baixar(
     if _sha256(zip_local) != info["sha256"]:
         shutil.rmtree(pasta)
         raise ValueError("O arquivo baixado não confere com o publicado (download corrompido ou trocado).")
+    invalido = False
     with zipfile.ZipFile(zip_local) as z:
-        z.extractall(pasta)
+        raiz_destino = pasta.resolve()
+        for membro in z.namelist():
+            alvo = (raiz_destino / membro).resolve()
+            if not alvo.is_relative_to(raiz_destino):
+                invalido = True
+                break
+        if not invalido:
+            z.extractall(pasta)
+    if invalido:
+        shutil.rmtree(pasta)
+        raise ValueError("Pacote de atualização inválido (caminho fora do destino).")
     zip_local.unlink()
     if not (nova / EXECUTAVEL).exists():
         shutil.rmtree(pasta)
@@ -228,13 +239,14 @@ def aplicar(
         "\r\n".join(
             [
                 "@echo off",
+                "chcp 65001 >nul",
                 _PAUSA_2S,
                 ":esperar",
                 f'tasklist /FI "IMAGENAME eq {executavel}" 2>nul | find /I "{executavel}" >nul',
                 "if not errorlevel 1 (ping -n 2 127.0.0.1 >nul & goto esperar)",
                 f'if exist "{anterior}" rmdir /s /q "{anterior}"',
-                f'robocopy "{instalacao}" "{anterior}" /E {copiar}',
-                f'robocopy "{nova}" "{instalacao}" /E {copiar}',
+                f'robocopy "{instalacao}" "{anterior}" /MIR {copiar}',
+                f'robocopy "{nova}" "{instalacao}" /MIR {copiar}',
                 # Sem a trava antes de abrir: a versão aberta (nova ou anterior) não pode achar que há troca em curso.
                 f'if exist "{trava}" del "{trava}"',
                 f'if exist "{ok}" del "{ok}"',
@@ -260,7 +272,7 @@ def aplicar(
                 "",
             ]
         ),
-        encoding="ascii",
+        encoding="utf-8",
     )
     return bat
 
