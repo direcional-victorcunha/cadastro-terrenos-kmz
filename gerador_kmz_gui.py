@@ -42,9 +42,9 @@ FONTE = "Segoe UI"
 # Página "My access tokens" da conta Direcional no Monday (Developers → My access tokens).
 URL_PAGINA_TOKEN = "https://direcional-team.monday.com/apps/manage/tokens"
 GRUPOS = (
-    ("DESCARTADO", "Descartado", "pontos demais: só aparece bem de perto"),
-    ("ANÁLISE", "Em análise", "altura intermediária"),
-    ("OUTROS", "Demais status", "poucos pontos: dá para ver de longe"),
+    ("DESCARTADO", "Descartado", "visível apenas de perto"),
+    ("ANÁLISE", "Em análise", "zoom intermediário"),
+    ("OUTROS", "Demais status", "visível de longe"),
 )
 
 
@@ -123,7 +123,7 @@ class Slider(tk.Canvas):
 class App(TkinterDnD.Tk):
     def __init__(self):
         super().__init__()
-        self.title(f"Cadastro de Terrenos · Monday → Planilha + KMZ · v{VERSAO}")
+        self.title(f"Cadastro de Terrenos · v{VERSAO}")
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         w = min(700, max(600, int(sw * 0.86)))
         h = min(740, max(500, int(sh * 0.84)))
@@ -154,7 +154,7 @@ class App(TkinterDnD.Tk):
         self.teste = tk.BooleanVar(value=False)
         self.opcoes = tk.BooleanVar(value=False)
         self.trava = None  # última leitura da trava (dict) ou None
-        self.trava_msg = "Verificando o consumo da API…"
+        self.trava_msg = "Consultando cota da API…"
         self.consultando = False
         self.niveis = {k: tk.IntVar(value=g.ZOOM_PADRAO[k]) for k, _, _ in GRUPOS}
         self.saida = ""
@@ -163,9 +163,11 @@ class App(TkinterDnD.Tk):
         self.resumo = None
         self._atualizacao = None
         self._atualizada_de = ""  # versão anterior, quando esta abertura é logo depois de atualizar
-        self.situacao_versao = tk.StringVar(value="conferindo se há versão nova…")
+        self.situacao_versao = tk.StringVar(value="conferindo atualização…")
         self.acesso_txt = tk.StringVar(value="")
         self._portao_tela = None
+        self._portao_ultimo = None
+        self._area_miolo = None
         self._pronta = None
         self.montar()
         self._ao_abrir()  # antes do portão: ele precisa saber se há versão pronta para perguntar depois
@@ -198,49 +200,60 @@ class App(TkinterDnD.Tk):
             self._preencher_faixa_atualizacao(*self._atualizacao)
         try:
             self._logo = tk.PhotoImage(data=icone_dados.ICONE_LOGO)
-            tk.Label(topo, image=self._logo, bg=c("sup")).pack(side="left", padx=(20, 10), pady=10)
+            tk.Label(topo, image=self._logo, bg=c("sup")).pack(side="left", padx=(20, 10), pady=6)
         except Exception:
             pass
         bloco = tk.Frame(topo, bg=c("sup"))
-        bloco.pack(side="left", pady=8)
-        tk.Label(bloco, text="Cadastro de Terrenos", bg=c("sup"), fg=c("txt"), font=(FONTE, 15, "bold")).pack(anchor="w")
-        tk.Label(bloco, text="Monday  →  Planilha completa  →  Google Earth (KMZ)", bg=c("sup"), fg=c("fraco"),
-                 font=(FONTE, 9)).pack(anchor="w")
-        self.botao(topo, "☾" if self.tema == "claro" else "☀", self.alternar_tema, estilo="fantasma", largura=40
+        bloco.pack(side="left", pady=5)
+        tk.Label(bloco, text="Cadastro de Terrenos", bg=c("sup"), fg=c("txt"), font=(FONTE, 12, "bold")).pack(anchor="w")
+        tk.Label(bloco, text="Monday  →  Excel (.xlsx)  →  Google Earth (.kmz)", bg=c("sup"), fg=c("fraco"),
+                 font=(FONTE, 8)).pack(anchor="w")
+        self.botao(topo, "☾" if self.tema == "claro" else "☀", self.alternar_tema, estilo="icone", largura=36
                    ).pack(side="right", padx=18)
-        tk.Label(topo, text=f"Versão {VERSAO}", bg=c("bg"), fg=c("fraco"), font=(FONTE, 9, "bold"),
-                 padx=10, pady=3).pack(side="right")
 
         rodape = tk.Frame(self, bg=c("sup"), highlightthickness=1, highlightbackground=c("linha"))
         rodape.pack(side="bottom", fill="x")
-        tk.Label(rodape, text=f"Versão {VERSAO}", bg=c("sup"), fg=c("txt"), font=(FONTE, 9, "bold")
+        tk.Label(rodape, text=f"Versão {VERSAO}", bg=c("sup"), fg=c("txt"), font=(FONTE, 8, "bold")
                  ).pack(side="left", padx=(16, 0), pady=5)
-        tk.Label(rodape, textvariable=self.situacao_versao, bg=c("sup"), fg=c("fraco"), font=(FONTE, 9)
+        tk.Label(rodape, textvariable=self.situacao_versao, bg=c("sup"), fg=c("fraco"), font=(FONTE, 8)
                  ).pack(side="left", padx=(6, 0), pady=5)
-        tk.Label(rodape, textvariable=self.acesso_txt, bg=c("sup"), fg=c("ok"), font=(FONTE, 9, "bold")
+        tk.Label(rodape, textvariable=self.acesso_txt, bg=c("sup"), fg=c("ok"), font=(FONTE, 8, "bold")
                  ).pack(side="right", padx=(0, 16), pady=5)
 
         # área rolável para nunca cortar conteúdo em telas menores ou com opções abertas
         area_scroll = tk.Frame(self, bg=c("bg"))
         area_scroll.pack(fill="both", expand=True)
+        self._area_miolo = area_scroll
         cv = tk.Canvas(area_scroll, bg=c("bg"), highlightthickness=0, bd=0)
         sb = ttk.Scrollbar(area_scroll, orient="vertical", command=cv.yview)
         cv.configure(yscrollcommand=sb.set)
         cv.pack(side="left", fill="both", expand=True)
 
         corpo = tk.Frame(cv, bg=c("bg"))
-        win_id = cv.create_window((0, 0), window=corpo, anchor="nw")
+        win_id = cv.create_window((0, 0), window=corpo, anchor="n")
 
         def _ajustar_scroll(_=None):
-            cv.configure(scrollregion=cv.bbox("all"))
-            precisa = corpo.winfo_reqheight() > cv.winfo_height()
+            cw, ch = max(cv.winfo_width(), 1), max(cv.winfo_height(), 1)
+            rh = corpo.winfo_reqheight()
+            cv.configure(scrollregion=(0, 0, cw, max(rh, ch)))
+            cv.xview_moveto(0)
+            precisa = rh > ch
             if precisa and not sb.winfo_ismapped():
                 sb.pack(side="right", fill="y")
             elif not precisa and sb.winfo_ismapped():
                 sb.pack_forget()
 
+        def _centralizar(largura_cv):
+            if not cv.winfo_exists():
+                return
+            w = max(largura_cv, 1)
+            cv.itemconfigure(win_id, width=min(w, 780))
+            cv.coords(win_id, w / 2, 0)
+            _ajustar_scroll()
+
         corpo.bind("<Configure>", _ajustar_scroll)
-        cv.bind("<Configure>", lambda e: (cv.itemconfigure(win_id, width=e.width), _ajustar_scroll()))
+        cv.bind("<Configure>", lambda e: _centralizar(e.width))
+        self.after_idle(lambda: cv.winfo_exists() and _centralizar(cv.winfo_width()))
 
         def _rolar(e):
             if corpo.winfo_reqheight() > cv.winfo_height():
@@ -248,59 +261,64 @@ class App(TkinterDnD.Tk):
         self.bind_all("<MouseWheel>", _rolar)
 
         pad_corpo = tk.Frame(corpo, bg=c("bg"))
-        pad_corpo.pack(fill="both", expand=True, padx=20, pady=(12, 12))
+        pad_corpo.pack(fill="both", expand=True, padx=20, pady=(6, 6))
         corpo = pad_corpo
 
-        self.cartao(corpo, "1", "Origem dos dados", "puxe direto do Monday ou use uma planilha pronta",
+        self.cartao(corpo, "1", "Origem dos dados", "Monday via API ou planilha local",
                     lambda f: self.conteudo_origem(f))
-        self.cartao(corpo, "2", "Onde salvar", "a planilha e o KMZ vão para esta pasta",
+        self.cartao(corpo, "2", "Pasta de saída", "onde salvar a planilha e o KMZ",
                     lambda f: self.linha_arquivo(f, self.pasta, self.esc_pasta, "Escolher pasta"))
 
+        lk = tk.Label(corpo, text=("▾  Ocultar opções de visualização" if self.opcoes.get() else "▸  Opções de visualização (zoom no Google Earth)"),
+                      bg=c("bg"), fg=c("acento_txt"), font=(FONTE, 8, "bold"), cursor="hand2")
+        lk.pack(anchor="w", pady=(0, 6), padx=4)
+        lk.bind("<Button-1>", lambda e: self.alternar_opcoes())
+
         def conteudo_altura(f):
-            v.Marca(f, "Modo leve (recomendado): os terrenos aparecem conforme o zoom", self.leve, self.cor, c("sup"),
-                    comando=self.atualiza_altura).pack(anchor="w", pady=(0, 8))
+            v.Marca(f, "Modo leve: exibir pontos conforme o zoom (recomendado)", self.leve, self.cor, c("sup"),
+                    comando=self.atualiza_altura).pack(anchor="w", pady=(0, 6))
             self.linhas_altura = []
             for chave, nome, dica in GRUPOS:
                 self.linha_nivel(f, chave, nome, dica)
             self.atualiza_altura()
         if self.opcoes.get():
-            self.cartao(corpo, "3", "Altura em que os terrenos aparecem",
+            self.cartao(corpo, "3", "Zoom no Google Earth",
                         "1 = longe  ·  10 = perto", conteudo_altura)
         else:
             self.linhas_altura = []
-        lk = tk.Label(corpo, text=("▾  Ocultar opções do KMZ" if self.opcoes.get() else "▸  Opções do KMZ  (altura dos pontos no mapa)"),
-                      bg=c("bg"), fg=c("acento_txt"), font=(FONTE, 10, "bold"), cursor="hand2")
-        lk.pack(anchor="w", pady=(0, 8), padx=4)
-        lk.bind("<Button-1>", lambda e: self.alternar_opcoes())
 
         acao = tk.Frame(corpo, bg=c("bg"))
-        acao.pack(fill="x", pady=(2, 8))
+        acao.pack(fill="x", pady=(0, 6))
         self.btn = self.botao(acao, self.texto_botao(), self.iniciar, estilo="primario", largura=220)
         self.btn.pack(side="left")
+        if self._atualizacao and self._atualizacao[0].get("critica"):
+            self.btn.configure(state="disabled", text="Atualização obrigatória")
         self.btn_pasta = self.botao(acao, "Abrir pasta", self.abrir_pasta, estilo="secundario", largura=105)
         self.btn_pasta.pack(side="left", padx=10)
         if not self.saida:
             self.btn_pasta.configure(state="disabled")
         self.barra = v.Barra(corpo, self.cor, c("bg"))
-        self.barra.pack(fill="x", pady=(0, 8))
+        self.barra.pack(fill="x", pady=(0, 6))
 
         self.quadro_resumo = tk.Frame(corpo, bg=c("bg"))
         self.quadro_resumo.pack(fill="x")
         reg = tk.Frame(corpo, bg=c("bg"))
-        reg.pack(fill="both", expand=True, pady=(6, 0))
-        cx = v.Cartao(reg, c("bg"), c("sup"), c("linha"), raio=14, pad=6)
+        reg.pack(fill="both", expand=True, pady=(4, 0))
+        cx = v.Cartao(reg, c("bg"), c("sup"), c("linha"), raio=12, pad=4)
         cx.pack(fill="both", expand=True)
-        self.log = tk.Text(cx.interno, height=4, bg=c("sup"), fg=c("fraco"), relief="flat", font=("Consolas", 9),
-                           padx=10, pady=6, state="disabled", wrap="word", bd=0, highlightthickness=0)
+        self.log = tk.Text(cx.interno, height=2, bg=c("sup"), fg=c("fraco"), relief="flat", font=(FONTE, 8),
+                           padx=8, pady=3, state="disabled", wrap="word", bd=0, highlightthickness=0)
         self.log.pack(fill="both", expand=True)
         if not self.msgs:
-            self.escrever("Pronto. Confira a trava de segurança e clique no botão para começar.", guardar=False)
+            self.escrever("Pronto para gerar.", guardar=False)
         for m in self.msgs:
             self.escrever(m, guardar=False)
         if self.resumo:
             self.mostrar_resumo(self.resumo)
         if self.fonte.get() == "monday" and self.trava is None and not self.consultando:
             self.after(400, self.atualizar_trava)
+        if self._portao_ultimo is not None:
+            self._tela_portao(*self._portao_ultimo)
 
     # ------------------------------------------------------------------ componentes
     def botao(self, pai, texto, comando, estilo="secundario", largura=None):
@@ -312,32 +330,37 @@ class App(TkinterDnD.Tk):
             pass
         if estilo == "primario":
             cores = dict(bg=c("acento"), fg="#ffffff", hover=c("acento_forte"), dis_bg=c("linha"), dis_fg=c("fraco"))
-            return v.Botao(pai, texto, comando, cores, (FONTE, 12, "bold"), fundo_pai, px=14, py=13, largura=largura, raio=14)
+            return v.Botao(pai, texto, comando, cores, (FONTE, 10, "bold"), fundo_pai, px=14, py=10, largura=largura, raio=12)
+        if estilo == "icone":
+            cores = dict(bg=c("sup"), fg=c("fraco"), hover=c("hover"))
+            return v.Botao(pai, texto, comando, cores, (FONTE, 12), fundo_pai, px=6, py=4, largura=largura, raio=10)
         if estilo == "fantasma":
             cores = dict(bg=c("sup"), fg=c("fraco"), hover=c("hover"))
-            return v.Botao(pai, texto, comando, cores, (FONTE, 14), fundo_pai, px=8, py=4, largura=largura, raio=12)
+            return v.Botao(pai, texto, comando, cores, (FONTE, 8, "bold"), fundo_pai, px=8, py=6, largura=largura, raio=10)
         if estilo == "perigo":
             cores = dict(bg=c("sup"), fg=c("perigo"), hover=c("hover"), borda=c("perigo"), dis_bg=c("sup"), dis_fg=c("fraco"))
-            return v.Botao(pai, texto, comando, cores, (FONTE, 10, "bold"), fundo_pai, py=10, largura=largura, raio=12)
+            return v.Botao(pai, texto, comando, cores, (FONTE, 8, "bold"), fundo_pai, py=8, largura=largura, raio=10)
         if estilo == "perigo_cheio":
             cores = dict(bg=c("perigo"), fg="#ffffff", hover=c("perigo"), dis_bg=c("linha"), dis_fg=c("fraco"))
-            return v.Botao(pai, texto, comando, cores, (FONTE, 10, "bold"), fundo_pai, py=10, largura=largura, raio=12)
+            return v.Botao(pai, texto, comando, cores, (FONTE, 8, "bold"), fundo_pai, py=8, largura=largura, raio=10)
         cores = dict(bg=c("sup"), fg=c("txt"), hover=c("hover"), borda=c("linha"), dis_bg=c("sup"), dis_fg=c("fraco"))
-        return v.Botao(pai, texto, comando, cores, (FONTE, 10, "bold"), fundo_pai, px=14, py=10, largura=largura, raio=12)
+        return v.Botao(pai, texto, comando, cores, (FONTE, 8, "bold"), fundo_pai, px=12, py=8, largura=largura, raio=10)
 
     def cartao(self, pai, numero, titulo, subtitulo, conteudo):
         c = self.cor
-        card = v.Cartao(pai, c("bg"), c("sup"), c("linha"), raio=16, pad=8)
-        card.pack(fill="x", pady=(0, 8))
+        card = v.Cartao(pai, c("bg"), c("sup"), c("linha"), raio=14, pad=6)
+        card.pack(fill="x", pady=(0, 6))
         i = card.interno
         cab = tk.Frame(i, bg=c("sup"))
-        cab.pack(fill="x", padx=8, pady=(4, 6))
+        cab.pack(fill="x", padx=8, pady=(2, 4))
         bola = tk.Canvas(cab, width=24, height=24, bg=c("sup"), highlightthickness=0, bd=0)
         bola.create_oval(1, 1, 23, 23, fill=c("acento_s"), outline=c("acento_s"))
-        bola.create_text(12, 12, text=numero, fill=c("acento_txt"), font=(FONTE, 9, "bold"))
+        bola.create_text(12, 12, text=numero, fill=c("acento_txt"), font=(FONTE, 8, "bold"))
         bola.pack(side="left")
-        tk.Label(cab, text=titulo, bg=c("sup"), fg=c("txt"), font=(FONTE, 11, "bold")).pack(side="left", padx=(8, 8))
-        tk.Label(cab, text=subtitulo, bg=c("sup"), fg=c("fraco"), font=(FONTE, 9)).pack(side="left")
+        tk.Label(cab, text=titulo, bg=c("sup"), fg=c("txt"), font=(FONTE, 9, "bold")).pack(side="left", padx=(8, 8))
+        lbl_sub = tk.Label(cab, text=subtitulo, bg=c("sup"), fg=c("fraco"), font=(FONTE, 8), anchor="w", justify="left")
+        lbl_sub.pack(side="left", fill="x", expand=True)
+        cab.bind("<Configure>", lambda e, l=lbl_sub: l.configure(wraplength=max(e.width - 170, 140)))
         interno = tk.Frame(i, bg=c("sup"))
         interno.pack(fill="x", padx=8, pady=(0, 6))
         conteudo(interno)
@@ -347,13 +370,13 @@ class App(TkinterDnD.Tk):
         if self.fonte.get() != "monday":
             return "Gerar KMZ"
         if self.trava:
-            return f"Puxar do Monday e gerar  ·  ~{self.trava['chamadas']:,} chamadas".replace(",", ".")
-        return "Puxar do Monday e gerar"
+            return f"Baixar e gerar KMZ  ·  ~{self.trava['chamadas']:,} chamadas".replace(",", ".")
+        return "Baixar e gerar KMZ"
 
     def conteudo_origem(self, pai):
         c = self.cor
-        v.Segmentado(pai, (("monday", "Puxar do Monday"), ("planilha", "Usar planilha pronta")), self.fonte.get(),
-                     self.trocar_fonte, self.cor, c("sup")).pack(fill="x", pady=(0, 12))
+        v.Segmentado(pai, (("monday", "Baixar do Monday"), ("planilha", "Planilha local")), self.fonte.get(),
+                     self.trocar_fonte, self.cor, c("sup")).pack(fill="x", pady=(0, 8))
         if self.fonte.get() == "planilha":
             self.area_soltar(pai)
         else:
@@ -373,39 +396,39 @@ class App(TkinterDnD.Tk):
         c = self.cor
         tok = m.carregar_token()
         linha = tk.Frame(pai, bg=c("sup"))
-        linha.pack(fill="x", pady=(0, 8))
+        linha.pack(fill="x", pady=(0, 6))
         if tok:
             v.Pilula(linha, "✓  Token salvo",
                      c("ok_s"), c("ok"), c("sup"), (FONTE, 8, "bold"), px=10, py=4).pack(side="left")
             self.botao(linha, "↻ Atualizar", self.atualizar_trava, estilo="fantasma").pack(side="right")
             v.Marca(linha, "Modo teste (250 itens)", self.teste, self.cor, c("sup"), comando=self.atualizar_trava,
-                    fonte=(FONTE, 9)).pack(side="right", padx=(0, 10))
+                    fonte=(FONTE, 8)).pack(side="right", padx=(0, 10))
         else:
-            tk.Label(linha, text="Cole o token do Monday (uma vez só):", bg=c("sup"), fg=c("txt"), font=(FONTE, 10)).pack(anchor="w")
+            tk.Label(linha, text="Informe seu token do Monday:", bg=c("sup"), fg=c("txt"), font=(FONTE, 8)).pack(anchor="w")
             l2 = tk.Frame(pai, bg=c("sup"))
             l2.pack(fill="x", pady=(0, 8))
             self.var_token = tk.StringVar()
-            self.campo(l2, self.var_token, show="•").pack(side="left", fill="x", expand=True)
+            self.campo(l2, self.var_token, show="∙", compacto=True).pack(side="left", fill="x", expand=True)
             self.botao(l2, "Salvar token", self.salvar_token_ui).pack(side="left", padx=(10, 0))
             l3 = tk.Frame(pai, bg=c("sup"))
             l3.pack(fill="x", pady=(0, 8))
-            self.botao(l3, "Abrir minha página de token no Monday", self.abrir_pagina_token).pack(side="left")
-            tk.Label(l3, text="copie o token de lá e cole acima", bg=c("sup"), fg=c("fraco"), font=(FONTE, 9)
+            self.botao(l3, "Abrir página de tokens no Monday", self.abrir_pagina_token).pack(side="left")
+            tk.Label(l3, text="copie e cole acima", bg=c("sup"), fg=c("fraco"), font=(FONTE, 8)
                      ).pack(side="left", padx=(10, 0))
             v.Marca(pai, "Modo teste (250 itens)", self.teste, self.cor, c("sup"), comando=self.atualizar_trava,
-                    fonte=(FONTE, 9)).pack(anchor="w", pady=(0, 6))
+                    fonte=(FONTE, 8)).pack(anchor="w", pady=(0, 6))
 
         self.quadro_numeros = v.Cartao(pai, c("sup"), c("bg"), c("linha"), raio=12, pad=4)
         self.quadro_numeros.pack(fill="x")
 
         self.barra_trava = tk.Canvas(pai, height=34, bg=c("sup"), highlightthickness=0, bd=0)
-        self.barra_trava.pack(fill="x", pady=(8, 4))
+        self.barra_trava.pack(fill="x", pady=(4, 2))
         self.barra_trava.bind("<Configure>", lambda e: self.desenhar_trava())
 
-        self.banner_trava = tk.Frame(pai, bg=c("bg"), padx=10, pady=6)
+        self.banner_trava = tk.Frame(pai, bg=c("sup"), padx=2, pady=2)
         self.banner_trava.pack(fill="x", pady=(2, 0))
-        self.lbl_trava = tk.Label(self.banner_trava, text=self.trava_msg, bg=c("bg"), fg=c("fraco"),
-                                  font=(FONTE, 9), anchor="w", justify="left")
+        self.lbl_trava = tk.Label(self.banner_trava, text=self.trava_msg, bg=c("sup"), fg=c("fraco"),
+                                  font=(FONTE, 8), anchor="w", justify="left")
         self.lbl_trava.pack(fill="x")
         self.banner_trava.bind("<Configure>", lambda e: self.lbl_trava.configure(wraplength=max(e.width - 22, 200)))
 
@@ -448,13 +471,15 @@ class App(TkinterDnD.Tk):
                 cor_pux = c("ok") if t["ok"] else c("perigo")
                 v.rrect(z, max(x_uso - 4, 0), y1, max(x_fim, x_uso + 8), y2, r, fill=cor_pux, outline="")
             z.create_line(x_teto, 1, x_teto, y2 + 3, fill=c("alerta"), width=2)
-            # legenda limpa embaixo da barra
-            leg = [("acento", "Usado"), ("ok" if t["ok"] else "perigo", "Esta puxada"), ("alerta", f"Teto {m.LIMITE_DIARIO - m.RESERVA:,}".replace(",", "."))]
+            # legenda limpa embaixo da barra (largura medida para nunca encavalar)
+            from tkinter import font as tkfont
+            f_leg = tkfont.Font(font=(FONTE, 8))
+            leg = [("acento", "Usado"), ("ok" if t["ok"] else "perigo", "Esta consulta"), ("alerta", f"Teto {m.LIMITE_DIARIO - m.RESERVA:,}".replace(",", "."))]
             x = 2
             for cor_k, txt in leg:
                 z.create_oval(x, 22, x + 7, 29, fill=c(cor_k), outline="")
                 z.create_text(x + 11, 25, text=txt, anchor="w", fill=c("fraco"), font=(FONTE, 8))
-                x += 72 if cor_k == "acento" else 92
+                x += 11 + f_leg.measure(txt) + 16
         z.create_text(w, 25, text=f"Limite: {m.LIMITE_DIARIO:,}/dia".replace(",", "."), anchor="e", fill=c("fraco"), font=(FONTE, 8))
 
     def atualizar_trava(self):
@@ -462,10 +487,10 @@ class App(TkinterDnD.Tk):
         if self.consultando or not tok:
             return
         self.consultando = True
-        self.trava_msg = "Consultando o consumo da API…"
+        self.trava_msg = "Consultando cota da API…"
         if getattr(self, "lbl_trava", None) is not None and self.lbl_trava.winfo_exists():
-            self.banner_trava.configure(bg=self.cor("bg"))
-            self.lbl_trava.config(text=self.trava_msg, bg=self.cor("bg"), fg=self.cor("fraco"))
+            self.banner_trava.configure(bg=self.cor("sup"))
+            self.lbl_trava.config(text=self.trava_msg, bg=self.cor("sup"), fg=self.cor("fraco"))
         limite = 250 if self.teste.get() else None
 
         def tarefa():
@@ -473,15 +498,13 @@ class App(TkinterDnD.Tk):
                 t = m.previa_trava(tok, limite)
                 fmt = lambda n: f"{n:,}".replace(",", ".")
                 if t["ok"]:
-                    msg = (f"✓ Liberado: {fmt(t['alvo'])} terrenos em ~{fmt(t['chamadas'])} chamadas cabem no teto de "
-                           f"{fmt(t['teto'])} (reserva de {fmt(m.RESERVA)} fica para o resto da operação).")
+                    msg = f"✓ Liberado · {fmt(t['alvo'])} terrenos (~{fmt(t['chamadas'])} chamadas · reserva {fmt(m.RESERVA)}/dia)."
                 else:
-                    msg = (f"✗ Bloqueado pela trava: já foram {fmt(t['uso'])} hoje e esta puxada reserva mais "
-                           f"{fmt(t['estimado'])}, o que passa do teto de {fmt(t['teto'])}. Espere o consumo baixar "
-                           f"(o limite zera todo dia) ou, só se for realmente necessário, force a puxada.")
+                    msg = (f"✗ Limite atingido: uso atual ({fmt(t['uso'])}) + reserva ({fmt(t['estimado'])}) "
+                           f"excede o teto de {fmt(t['teto'])}. Aguarde a renovação diária.")
                 self.trava, self.trava_msg = t, msg
             except Exception as e:
-                self.trava, self.trava_msg = None, f"Não consegui consultar a API: {e}"
+                self.trava, self.trava_msg = None, f"Falha ao consultar a API: {e}"
             self.consultando = False
             self.after(0, self.mostrar_trava)
         threading.Thread(target=tarefa, daemon=True).start()
@@ -500,73 +523,73 @@ class App(TkinterDnD.Tk):
             w.destroy()
         if t:
             sobra = t["teto"] - t["uso"] - t["estimado"]
-            blocos = [("JÁ USADAS HOJE", fmt(t["uso"]), f"de {fmt(m.LIMITE_DIARIO)}/dia", c("txt")),
-                      ("ESTA PUXADA", "~" + fmt(t["chamadas"]), f"chamadas · reserva {fmt(t['estimado'])}", c("acento_txt")),
-                      ("SOBRA NO TETO", fmt(sobra) if sobra >= 0 else "−" + fmt(-sobra), f"teto {fmt(t['teto'])}",
+            blocos = [("CONSUMO HOJE", fmt(t["uso"]), f"de {fmt(m.LIMITE_DIARIO)}/dia", c("txt")),
+                      ("ESTA CONSULTA", "~" + fmt(t["chamadas"]), f"chamadas · margem {fmt(t['estimado'])}", c("acento_txt")),
+                      ("SALDO DISPONÍVEL", fmt(sobra) if sobra >= 0 else "−" + fmt(-sobra), f"teto {fmt(t['teto'])}",
                        c("ok") if ok else c("perigo"))]
         else:
-            blocos = [("JÁ USADAS HOJE", "—", "consultando…", c("fraco")),
-                      ("ESTA PUXADA", "—", "chamadas", c("fraco")),
-                      ("SOBRA NO TETO", "—", "teto diário", c("fraco"))]
+            blocos = [("CONSUMO HOJE", "—", "consultando…", c("fraco")),
+                      ("ESTA CONSULTA", "—", "chamadas", c("fraco")),
+                      ("SALDO DISPONÍVEL", "—", "teto diário", c("fraco"))]
         for i, (rot, grande, pequeno, cor_g) in enumerate(blocos):
             col = i * 2
             interno.grid_columnconfigure(col, weight=1, uniform="n")
             cel = tk.Frame(interno, bg=c("bg"), padx=10, pady=6)
             cel.grid(row=0, column=col, sticky="nsew")
-            tk.Label(cel, text=rot, bg=c("bg"), fg=c("fraco"), font=(FONTE, 7, "bold")).pack(anchor="w")
-            tk.Label(cel, text=grande, bg=c("bg"), fg=cor_g, font=(FONTE, 16, "bold")).pack(anchor="w", pady=(1, 0))
+            tk.Label(cel, text=rot, bg=c("bg"), fg=c("fraco"), font=(FONTE, 8, "bold")).pack(anchor="w")
+            tk.Label(cel, text=grande, bg=c("bg"), fg=cor_g, font=(FONTE, 13, "bold")).pack(anchor="w", pady=(1, 0))
             tk.Label(cel, text=pequeno, bg=c("bg"), fg=c("fraco"), font=(FONTE, 8)).pack(anchor="w")
             if i < 2:
                 tk.Frame(interno, bg=c("linha"), width=1).grid(row=0, column=col + 1, sticky="ns", pady=6)
-        bg_b = c("ok_s") if ok else (c("perigo_s") if t else c("bg"))
+        bg_b = c("sup")
         fg_b = c("ok") if ok else (c("perigo") if t else c("fraco"))
         self.banner_trava.configure(bg=bg_b)
         self.lbl_trava.configure(text=self.trava_msg, bg=bg_b, fg=fg_b)
         if t and not ok:
-            self.botao(self.area_forcar, "⚠  Forçar puxada…", self.pedir_forcar, estilo="perigo").pack(anchor="w", pady=(8, 0))
+            self.botao(self.area_forcar, "⚠  Forçar extração…", self.pedir_forcar, estilo="perigo").pack(anchor="w", pady=(8, 0))
         if getattr(self, "btn", None) is not None and self.btn.winfo_exists() and not self.ocupado:
             self.btn.configure(text=self.texto_botao())
         self.desenhar_trava()
 
     def pedir_forcar(self):
-        """Confirmação forte: só libera a puxada forçada depois de a pessoa digitar FORÇAR."""
+        """Confirmação forte: só libera a extração forçada depois de digitar FORÇAR."""
         t = self.trava
         if not t or self.ocupado:
             return
         c = self.cor
         fmt = lambda n: f"{n:,}".replace(",", ".")
         d = tk.Toplevel(self)
-        d.title("Confirmar puxada forçada")
+        d.title("Confirmar extração forçada")
         d.configure(bg=c("sup"))
         d.transient(self)
         d.resizable(False, False)
         corpo = tk.Frame(d, bg=c("sup"))
         corpo.pack(padx=28, pady=22)
-        tk.Label(corpo, text="⚠  Puxada forçada", bg=c("sup"), fg=c("perigo"), font=(FONTE, 16, "bold")).pack(anchor="w")
-        tk.Label(corpo, text="A trava bloqueou esta puxada porque ela não cabe no teto de segurança de hoje.",
-                 bg=c("sup"), fg=c("txt"), font=(FONTE, 10), wraplength=470, justify="left").pack(anchor="w", pady=(8, 10))
-        for rot, val in (("Já usadas hoje", f"{fmt(t['uso'])} de {fmt(m.LIMITE_DIARIO)}"),
-                         ("Esta puxada", f"~{fmt(t['chamadas'])} chamadas (reserva de {fmt(t['estimado'])})"),
-                         ("Teto da trava", f"{fmt(t['teto'])}  (reserva de {fmt(m.RESERVA)} para o resto)")):
+        tk.Label(corpo, text="⚠  Extração forçada", bg=c("sup"), fg=c("perigo"), font=(FONTE, 12, "bold")).pack(anchor="w")
+        tk.Label(corpo, text="Esta operação ultrapassa o teto diário de segurança da API.",
+                 bg=c("sup"), fg=c("txt"), font=(FONTE, 8), wraplength=440, justify="left").pack(anchor="w", pady=(6, 10))
+        for rot, val in (("Consumo hoje", f"{fmt(t['uso'])} de {fmt(m.LIMITE_DIARIO)}"),
+                         ("Esta consulta", f"~{fmt(t['chamadas'])} chamadas (margem {fmt(t['estimado'])})"),
+                         ("Teto de segurança", f"{fmt(t['teto'])}  (reserva {fmt(m.RESERVA)}/dia)")):
             l = tk.Frame(corpo, bg=c("sup"))
             l.pack(fill="x", pady=1)
-            tk.Label(l, text=rot, bg=c("sup"), fg=c("fraco"), font=(FONTE, 10), width=16, anchor="w").pack(side="left")
-            tk.Label(l, text=val, bg=c("sup"), fg=c("txt"), font=(FONTE, 10, "bold")).pack(side="left")
-        tk.Label(corpo, text="Se o limite diário estourar, o Monday corta a API até o dia seguinte e as outras "
-                 "automações que usam a mesma conta (webhook, painéis) deixam de funcionar. Só continue se tiver certeza.",
-                 bg=c("alerta_s"), fg=c("alerta"), font=(FONTE, 9), wraplength=470, justify="left", padx=12, pady=10
-                 ).pack(fill="x", pady=(12, 12))
-        tk.Label(corpo, text="Para confirmar, digite  FORÇAR  na caixa abaixo:", bg=c("sup"), fg=c("txt"),
-                 font=(FONTE, 10)).pack(anchor="w")
+            tk.Label(l, text=rot, bg=c("sup"), fg=c("fraco"), font=(FONTE, 8), width=18, anchor="w").pack(side="left")
+            tk.Label(l, text=val, bg=c("sup"), fg=c("txt"), font=(FONTE, 8, "bold")).pack(side="left")
+        tk.Label(corpo, text="Estourar o limite diário bloqueia a API do Monday até o dia seguinte e interrompe "
+                 "outras automações (webhooks e painéis). Continue apenas se for urgente.",
+                 bg=c("alerta_s"), fg=c("alerta"), font=(FONTE, 8), wraplength=440, justify="left", padx=12, pady=10
+                 ).pack(fill="x", pady=(10, 10))
+        tk.Label(corpo, text="Digite FORÇAR para confirmar:", bg=c("sup"), fg=c("txt"),
+                 font=(FONTE, 8)).pack(anchor="w")
         var = tk.StringVar()
-        self.campo(corpo, var).pack(fill="x", pady=(4, 14))
+        self.campo(corpo, var, compacto=True).pack(fill="x", pady=(4, 12))
         botoes = tk.Frame(corpo, bg=c("sup"))
         botoes.pack(fill="x")
 
         def confirmar():
             d.destroy()
             self.iniciar(forcar=True)
-        ok_btn = self.botao(botoes, "Forçar puxada", confirmar, estilo="perigo_cheio", largura=170)
+        ok_btn = self.botao(botoes, "Forçar extração", confirmar, estilo="perigo_cheio", largura=155)
         ok_btn.pack(side="right")
         ok_btn.configure(state="disabled")
         self.botao(botoes, "Cancelar", d.destroy, estilo="secundario", largura=120).pack(side="right", padx=10)
@@ -581,7 +604,7 @@ class App(TkinterDnD.Tk):
     def area_soltar(self, pai):
         """Caixa tracejada: arraste o arquivo para cá ou clique para escolher."""
         c = self.cor
-        self.zona = tk.Canvas(pai, height=92, bg=c("sup"), highlightthickness=0, bd=0, cursor="hand2")
+        self.zona = tk.Canvas(pai, height=76, bg=c("sup"), highlightthickness=0, bd=0, cursor="hand2")
         self.zona.pack(fill="x")
         self.zona.bind("<Configure>", lambda e: self.desenhar_zona())
         self.zona.bind("<Button-1>", lambda e: self.esc_xlsx())
@@ -595,19 +618,19 @@ class App(TkinterDnD.Tk):
     def desenhar_zona(self):
         z, c = self.zona, self.cor
         z.delete("all")
-        w, h = max(z.winfo_width(), 100), 92
+        w, h = max(z.winfo_width(), 100), 76
         escolhido = self.xlsx.get() and os.path.isfile(self.xlsx.get())
         borda = c("acento") if self.arrastando else (c("ok") if escolhido else c("linha"))
         fundo = c("acento_s") if self.arrastando else (c("ok_s") if escolhido else c("bg"))
-        v.rrect(z, 2, 2, w - 2, h - 2, 16, fill=fundo, outline=borda, width=2, dash=(6, 4))
+        v.rrect(z, 2, 2, w - 2, h - 2, 14, fill=fundo, outline=borda, width=2, dash=(6, 4))
         if escolhido:
-            z.create_text(w / 2, 32, text="✓  " + os.path.basename(self.xlsx.get()), fill=c("ok"), font=(FONTE, 12, "bold"))
-            z.create_text(w / 2, 58, text=self.xlsx.get(), fill=c("fraco"), font=(FONTE, 8))
-            z.create_text(w / 2, 76, text="arraste outro arquivo ou clique para trocar", fill=c("fraco"), font=(FONTE, 8))
+            z.create_text(w / 2, 24, text="✓  " + os.path.basename(self.xlsx.get()), fill=c("ok"), font=(FONTE, 9, "bold"))
+            z.create_text(w / 2, 46, text=self.xlsx.get(), fill=c("fraco"), font=(FONTE, 8))
+            z.create_text(w / 2, 62, text="arraste outro arquivo ou clique para trocar", fill=c("fraco"), font=(FONTE, 8))
         else:
-            z.create_text(w / 2, 34, text="Arraste a planilha aqui" if not self.arrastando else "Solte para carregar",
-                          fill=c("acento_txt") if self.arrastando else c("txt"), font=(FONTE, 13, "bold"))
-            z.create_text(w / 2, 62, text=".xlsx ou .csv  ·  ou clique para escolher o arquivo", fill=c("fraco"), font=(FONTE, 9))
+            z.create_text(w / 2, 28, text="Arraste a planilha aqui" if not self.arrastando else "Solte para carregar",
+                          fill=c("acento_txt") if self.arrastando else c("txt"), font=(FONTE, 9, "bold"))
+            z.create_text(w / 2, 50, text=".xlsx ou .csv  ·  ou clique para selecionar", fill=c("fraco"), font=(FONTE, 8))
 
     def soltou(self, evento):
         self.hover_drop(False)
@@ -622,38 +645,44 @@ class App(TkinterDnD.Tk):
         self.xlsx.set(caminho)
         self.salvar_cfg()
 
-    def campo(self, pai, var, show=None):
+    def campo(self, pai, var, show=None, compacto=False):
         c = self.cor
-        cx = v.Cartao(pai, c("sup"), c("bg"), c("linha"), raio=12, pad=6)
-        e = tk.Entry(cx.interno, textvariable=var, bg=c("bg"), fg=c("txt"), relief="flat", font=(FONTE, 10),
+        pad = 4 if compacto else 6
+        ipady = 2 if compacto else 4
+        cx = v.Cartao(pai, c("sup"), c("bg"), c("linha"), raio=10 if compacto else 12, pad=pad)
+        e = tk.Entry(cx.interno, textvariable=var, bg=c("bg"), fg=c("txt"), relief="flat", font=(FONTE, 8),
                      insertbackground=c("txt"), highlightthickness=0, bd=0, show=show or "")
-        e.pack(fill="x", padx=6, pady=3, ipady=4)
+        e.pack(fill="x", padx=6, pady=2 if compacto else 3, ipady=ipady)
         return cx
 
     def linha_arquivo(self, pai, var, comando, rotulo):
         c = self.cor
         linha = tk.Frame(pai, bg=c("sup"))
         linha.pack(fill="x")
-        self.campo(linha, var).pack(side="left", fill="x", expand=True)
+        self.campo(linha, var, compacto=True).pack(side="left", fill="x", expand=True)
         self.botao(linha, rotulo, comando, estilo="secundario").pack(side="left", padx=(10, 0))
 
     def linha_nivel(self, pai, chave, nome, dica):
         c = self.cor
         var = self.niveis[chave]
         linha = tk.Frame(pai, bg=c("sup"))
-        linha.pack(fill="x", pady=3)
-        rot = tk.Frame(linha, bg=c("sup"), width=230, height=48)
+        linha.pack(fill="x", pady=2)
+        rot = tk.Frame(linha, bg=c("sup"), width=175, height=42)
         rot.pack(side="left")
         rot.pack_propagate(False)
-        tk.Label(rot, text=nome, bg=c("sup"), fg=c("txt"), font=(FONTE, 10, "bold")).pack(anchor="w")
+        tk.Label(rot, text=nome, bg=c("sup"), fg=c("txt"), font=(FONTE, 8, "bold")).pack(anchor="w")
         tk.Label(rot, text=dica, bg=c("sup"), fg=c("fraco"), font=(FONTE, 8)).pack(anchor="w")
-        pill = tk.Label(linha, text="", bg=c("acento_s"), fg=c("acento_txt"), font=(FONTE, 9, "bold"), width=16, pady=4)
+        pill = tk.Canvas(linha, width=116, height=26, bg=c("sup"), highlightthickness=0, bd=0)
         pill.pack(side="right")
 
-        def mudou(v):
-            pill.config(text=f"{var.get()} · {descricao_nivel(var.get())}")
-        escala = Slider(linha, var, self.cor, mudou)
-        pill.config(text=f"{var.get()} · {descricao_nivel(var.get())}")
+        def desenhar_pill():
+            pill.delete("all")
+            v.rrect(pill, 1, 1, 115, 25, 12, fill=c("acento_s"), outline=c("acento_s"))
+            pill.create_text(58, 13, text=f"{var.get()} · {descricao_nivel(var.get())}",
+                             fill=c("acento_txt"), font=(FONTE, 8, "bold"))
+
+        escala = Slider(linha, var, self.cor, lambda _v: desenhar_pill())
+        desenhar_pill()
         escala.pack(side="left", fill="x", expand=True, padx=12)
         self.linhas_altura.append((escala, pill))
 
@@ -671,7 +700,7 @@ class App(TkinterDnD.Tk):
         if r.get("monday"):
             mo = r["monday"]
             itens.insert(1, (f"{mo['chamadas']} chamadas à API  ·  painel {mo['uso_antes']:,} → {mo['uso_depois']:,}".replace(",", "."), "ok"))
-        pilulas = [v.Pilula(self.quadro_resumo, texto, c(tipo + "_s"), c(tipo), c("bg"), (FONTE, 9, "bold"))
+        pilulas = [v.Pilula(self.quadro_resumo, texto, c(tipo + "_s"), c(tipo), c("bg"), (FONTE, 8, "bold"))
                    for texto, tipo in itens]
 
         def _organizar(_=None):
@@ -754,7 +783,7 @@ class App(TkinterDnD.Tk):
         self.log.configure(state="normal")
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
-        self.btn.configure(state="disabled", text="Trabalhando…")
+        self.btn.configure(state="disabled", text="Processando…")
         self.barra.configure(mode="indeterminate")
         self.barra.start(12)
         zoom = {k: v.get() for k, v in self.niveis.items()}
@@ -773,8 +802,8 @@ class App(TkinterDnD.Tk):
 
     def rodar_monday(self, xlsx, saida, leve, zoom, limite, forcar=False):
         try:
-            self.escrever("PUXADA FORÇADA: a trava foi ignorada por decisão do usuário." if forcar else
-                          "Verificando a trava de segurança e lendo o Monday…")
+            self.escrever("EXTRAÇÃO FORÇADA: limite de segurança ignorado." if forcar else
+                          "Consultando dados no Monday…")
             p = m.puxar_e_salvar(m.carregar_token(), xlsx, limite=limite, log=self.escrever, progresso=self.progresso,
                                  forcar=forcar)
             self.escrever(f"Planilha salva: {xlsx}")
@@ -814,7 +843,7 @@ class App(TkinterDnD.Tk):
         info = ap.verificar()
         if not info or not info.get("confere"):
             if not self._atualizada_de:
-                self.after(0, lambda: self.situacao_versao.set("nenhuma versão nova encontrada"))
+                self.after(0, lambda: self.situacao_versao.set("em dia"))
             return
         self.after(0, lambda: self.situacao_versao.set(f"versão {info['versao']} disponível"))
         if not info.get("pode_trocar"):
@@ -823,7 +852,7 @@ class App(TkinterDnD.Tk):
         try:
             nova = ap.baixar(info)
         except Exception as e:
-            self.after(0, lambda: self.situacao_versao.set(f"versão {info['versao']} disponível · não baixou: {e}"))
+            self.after(0, lambda: self.situacao_versao.set(f"versão {info['versao']} disponível · falha ao baixar: {e}"))
             return
         self.after(0, lambda: self._exibir_atualizacao(info, nova))
 
@@ -832,12 +861,12 @@ class App(TkinterDnD.Tk):
         """Toda abertura: confere no Monday (token da própria pessoa) antes de liberar qualquer modo."""
         tok = m.carregar_token()
         if not tok:
-            self._tela_portao("🔑", "Primeiro uso: cole seu token do Monday",
-                              "Ele fica salvo só neste computador. Com ele o programa confere seu acesso e puxa o "
-                              "Cadastro.\nMonday → foto do perfil → Developers → My access tokens.", campo=True)
+            self._tela_portao("🔑", "Conecte sua conta do Monday",
+                              "Cole seu token pessoal de acesso (salvo apenas neste computador).\n"
+                              "Monday → Foto do perfil → Developers → My access tokens.", campo=True)
             return
-        self._tela_portao(None, "Conferindo seu acesso…",
-                          "Perguntando ao Monday quem é você e se você vê o quadro do Cadastro de Terrenos.")
+        self._tela_portao(None, "Validando acesso…",
+                          "Verificando usuário e permissão no quadro Cadastro de Terrenos.")
 
         def tarefa():
             r = m.conferir_acesso(tok)
@@ -846,49 +875,51 @@ class App(TkinterDnD.Tk):
 
     def _resultado_acesso(self, r):
         if r["situacao"] == "liberado":
-            self.acesso_txt.set(f"✓ {r['nome']} · acesso conferido {dt.datetime.now():%H:%M}")
-            self._portao_tela.destroy()
-            self._portao_tela = None
+            nome_curto = str(r["nome"]).split("@")[0]
+            self.acesso_txt.set(f"✓ {nome_curto} · {dt.datetime.now():%H:%M}")
+            self._portao_ultimo = None
+            if self._portao_tela is not None:
+                self._portao_tela.destroy()
+                self._portao_tela = None
             self.montar()  # o painel do Monday passa a mostrar "Token salvo"
-            if self._pronta is not None:
-                self._perguntar_instalar(*self._pronta)
         elif r["situacao"] == "sem_rede":
             self._tela_portao("📡", "Sem conexão com o Monday",
-                              "O programa precisa confirmar seu acesso no Monday toda vez que abre, inclusive no "
-                              f"modo planilha pronta. Confira a internet / VPN e tente de novo.\n\n{r['motivo']}",
+                              f"Verifique sua conexão com a internet e tente novamente.\n\n{r['motivo']}",
                               tentar=True)
         else:
-            self._tela_portao("🔒", "Acesso não liberado",
-                              f"{r['motivo']}\n\nPeça ao responsável pelo quadro para incluir você, ou cole "
-                              "abaixo um token novo.", campo=True)
+            self._tela_portao("🔒", "Acesso não autorizado",
+                              f"{r['motivo']}\n\nSolicite acesso ao quadro ou informe outro token abaixo.", campo=True)
 
     def _tela_portao(self, icone, titulo, texto, campo=False, tentar=False):
-        """Cobre a janela inteira: nada funciona até o acesso ser conferido."""
+        """Cobre só o miolo: topo, faixa de atualização e rodapé continuam visíveis e clicáveis."""
         c = self.cor
+        self._portao_ultimo = (icone, titulo, texto, campo, tentar)
         if self._portao_tela is not None:
             self._portao_tela.destroy()
-        veu = tk.Frame(self, bg=c("bg"))
+        veu = tk.Frame(self._area_miolo or self, bg=c("bg"))
         veu.place(x=0, y=0, relwidth=1, relheight=1)
         veu.lift()
         self._portao_tela = veu
-        caixa = tk.Frame(veu, bg=c("sup"), highlightthickness=1, highlightbackground=c("linha"))
-        caixa.place(relx=0.5, rely=0.42, anchor="center")
-        dentro = tk.Frame(caixa, bg=c("sup"))
-        dentro.pack(padx=28, pady=24)
+        caixa = v.Cartao(veu, c("bg"), c("sup"), c("linha"), raio=14, pad=10)
+        caixa.place(relx=0.5, rely=0.45, anchor="center", width=460)
+        dentro = tk.Frame(caixa.interno, bg=c("sup"))
+        dentro.pack(fill="both", expand=True, padx=14, pady=12)
         if icone:
-            tk.Label(dentro, text=icone, bg=c("sup"), font=(FONTE, 22)).pack(anchor="w")
-        tk.Label(dentro, text=titulo, bg=c("sup"), fg=c("txt"), font=(FONTE, 14, "bold")).pack(anchor="w")
-        tk.Label(dentro, text=texto, bg=c("sup"), fg=c("fraco"), font=(FONTE, 10), wraplength=420,
+            tk.Label(dentro, text=icone, bg=c("sup"), font=(FONTE, 18)).pack(anchor="w")
+        tk.Label(dentro, text=titulo, bg=c("sup"), fg=c("txt"), font=(FONTE, 11, "bold")).pack(anchor="w")
+        tk.Label(dentro, text=texto, bg=c("sup"), fg=c("fraco"), font=(FONTE, 8), wraplength=410,
                  justify="left").pack(anchor="w", pady=(6, 0))
         acoes = tk.Frame(dentro, bg=c("sup"))
         if campo:
             self.var_token_portao = tk.StringVar()
-            self.campo(dentro, self.var_token_portao, show="•").pack(fill="x", pady=(14, 0))
-            self.botao(dentro, "Abrir minha página de token no Monday", self.abrir_pagina_token
-                       ).pack(anchor="w", pady=(8, 0))
-            self.botao(acoes, "Salvar e conferir", self._salvar_token_portao, largura=150).pack(side="right")
+            self.campo(dentro, self.var_token_portao, show="∙", compacto=True).pack(fill="x", pady=(12, 0))
+            lk = tk.Label(dentro, text="Abrir página de tokens no Monday ↗", bg=c("sup"), fg=c("acento_txt"),
+                          font=(FONTE, 8, "bold"), cursor="hand2")
+            lk.pack(anchor="w", pady=(6, 0))
+            lk.bind("<Button-1>", lambda e: self.abrir_pagina_token())
+            self.botao(acoes, "Salvar e validar", self._salvar_token_portao, estilo="primario", largura=145).pack(side="right")
         if tentar:
-            self.botao(acoes, "Tentar de novo", self._portao, largura=130).pack(side="right")
+            self.botao(acoes, "Tentar novamente", self._portao, largura=135).pack(side="right")
         if campo or tentar:
             self.botao(acoes, "Fechar", self.destroy, estilo="fantasma", largura=80).pack(side="right", padx=(0, 8))
         acoes.pack(anchor="e", pady=(16, 0))
@@ -906,27 +937,29 @@ class App(TkinterDnD.Tk):
         if antes and ap.e_mais_nova(VERSAO, antes):
             self._atualizada_de = antes
             self.situacao_versao.set(f"atualizada agora (antes: {antes})")
-        self._pronta = ap.pronta_para_instalar()  # a pergunta só aparece depois do acesso conferido
+        self._pronta = ap.pronta_para_instalar()
+        if self._pronta is not None:
+            self.after(60, lambda: self._perguntar_instalar(*self._pronta))
 
     def _perguntar_instalar(self, nova, versao, notas):
         """Pergunta antes de instalar a versão já baixada. "Agora não" segue nesta versão e pergunta na próxima abertura."""
         c = self.cor
         dlg = tk.Toplevel(self, bg=c("sup"))
-        dlg.title("Versão nova pronta")
+        dlg.title("Atualização disponível")
         dlg.transient(self)
         dlg.resizable(False, False)
         caixa = tk.Frame(dlg, bg=c("sup"))
-        caixa.pack(padx=26, pady=22)
-        tk.Label(caixa, text=f"Versão nova pronta: {versao}", bg=c("sup"), fg=c("txt"), font=(FONTE, 13, "bold")
+        caixa.pack(padx=24, pady=20)
+        tk.Label(caixa, text=f"Atualização pronta: v{versao}", bg=c("sup"), fg=c("txt"), font=(FONTE, 10, "bold")
                  ).pack(anchor="w")
-        tk.Label(caixa, text=f"Você está na {VERSAO}. A {versao} já foi baixada e conferida.", bg=c("sup"), fg=c("txt"),
-                 font=(FONTE, 10)).pack(anchor="w", pady=(6, 0))
+        tk.Label(caixa, text=f"Versão atual: {VERSAO}. A versão {versao} já foi baixada e verificada.", bg=c("sup"), fg=c("txt"),
+                 font=(FONTE, 8)).pack(anchor="w", pady=(6, 0))
         if notas:
-            tk.Label(caixa, text=f"O que mudou: {notas}", bg=c("sup"), fg=c("txt"), font=(FONTE, 10),
-                     wraplength=400, justify="left").pack(anchor="w", pady=(8, 0))
-        tk.Label(caixa, text=f"Leva uns 15 segundos: o programa fecha e abre sozinho. Se a nova não abrir, "
-                             f"ele volta para a {VERSAO}.", bg=c("sup"), fg=c("fraco"), font=(FONTE, 9),
-                 wraplength=400, justify="left").pack(anchor="w", pady=(8, 0))
+            tk.Label(caixa, text=f"Novidades: {notas}", bg=c("sup"), fg=c("txt"), font=(FONTE, 8),
+                     wraplength=390, justify="left").pack(anchor="w", pady=(6, 0))
+        tk.Label(caixa, text=f"Reinicia em ~15 s (restaura a v{VERSAO} em caso de falha).",
+                 bg=c("sup"), fg=c("fraco"), font=(FONTE, 8),
+                 wraplength=390, justify="left").pack(anchor="w", pady=(6, 0))
         acoes = tk.Frame(caixa, bg=c("sup"))
         acoes.pack(anchor="e", pady=(16, 0))
         self.botao(acoes, "Agora não", dlg.destroy, estilo="fantasma", largura=100).pack(side="left", padx=(0, 8))
@@ -955,7 +988,7 @@ class App(TkinterDnD.Tk):
         if critica and info.get("motivo"):
             msg = f"Atualização obrigatória ({info['versao']}): {info['motivo']}"
         tk.Label(self.faixa_atualizacao, text=msg, bg=fundo, fg=cor_txt,
-                 font=(FONTE, 9, "bold"), anchor="w", justify="left").pack(
+                 font=(FONTE, 8, "bold"), anchor="w", justify="left").pack(
             side="left", fill="x", expand=True, padx=(16, 8), pady=8
         )
         if not critica:

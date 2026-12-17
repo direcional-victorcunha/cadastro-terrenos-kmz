@@ -101,7 +101,7 @@ class Segmentado(tk.Canvas):
     """Chave de duas ou mais opções, com a escolhida em destaque."""
 
     def __init__(self, pai, opcoes, atual, comando, cor, fundo):
-        super().__init__(pai, height=44, bg=fundo, highlightthickness=0, bd=0, cursor="hand2")
+        super().__init__(pai, height=36, bg=fundo, highlightthickness=0, bd=0, cursor="hand2")
         self.opcoes, self.atual, self.comando, self.cor = opcoes, atual, comando, cor
         self.bind("<Configure>", lambda e: self._desenhar())
         self.bind("<Button-1>", self._clicou)
@@ -113,8 +113,8 @@ class Segmentado(tk.Canvas):
 
     def _desenhar(self):
         self.delete("all")
-        w, h, c, n = self.winfo_width(), 44, self.cor, len(self.opcoes)
-        rrect(self, 1, 1, w - 1, h - 1, 14, fill=c("bg"), outline=c("linha"))
+        w, h, c, n = self.winfo_width(), 36, self.cor, len(self.opcoes)
+        rrect(self, 1, 1, w - 1, h - 1, 11, fill=c("bg"), outline=c("linha"))
         seg = (w - 8) / n
         for i, (valor, rotulo) in enumerate(self.opcoes):
             ativo = valor == self.atual
@@ -122,13 +122,13 @@ class Segmentado(tk.Canvas):
             if ativo:
                 rrect(self, x1, 4, x1 + seg, h - 4, 11, fill=c("acento"), outline=c("acento"))
             self.create_text(x1 + seg / 2, h / 2, text=rotulo, fill="#ffffff" if ativo else c("fraco"),
-                             font=("Segoe UI", 10, "bold" if ativo else "normal"))
+                             font=("Segoe UI", 8, "bold" if ativo else "normal"))
 
 
 class Marca(tk.Canvas):
     """Caixa de marcar arredondada com texto."""
 
-    def __init__(self, pai, texto, var, cor, fundo, comando=None, fonte=("Segoe UI", 10)):
+    def __init__(self, pai, texto, var, cor, fundo, comando=None, fonte=("Segoe UI", 8)):
         self._f = tkfont.Font(font=fonte)
         self.texto, self.var, self.cor, self.comando, self.fonte = texto, var, cor, comando, fonte
         super().__init__(pai, bg=fundo, highlightthickness=0, bd=0, cursor="hand2",
